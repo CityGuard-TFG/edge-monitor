@@ -78,9 +78,11 @@ PMIC rail that reports both current and voltage. It covers the Pi 5's own
 internal regulators, not the full board — power drawn by the Hailo HAT+,
 camera, and GPS over the 5V rail isn't separately metered by the PMIC, so
 this number is a lower bound on total system draw, not the whole picture.
-The Hailo-8L itself doesn't expose a "utilization" figure until a real
-inference workload is running on it (Phase 2); until then the dashboard
-shows it as idle, which is accurate rather than a missing feature.
+The Hailo-8L itself doesn't expose a "utilization" figure unless inference
+is running on it, so the dashboard shows it as idle otherwise. That is
+accurate rather than a missing feature. The 2026-09-14 Hailo benchmarks were
+run with `privacy/hailo_personface_benchmark.py` and
+`privacy/hailo_scrfd_benchmark.py`, not through this dashboard.
 
 ## Local development
 
