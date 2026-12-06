@@ -1,9 +1,11 @@
+import { useState } from 'react';
 import { usePolling } from './hooks/usePolling.js';
 import MetricCard from './components/MetricCard.jsx';
 import HailoCard from './components/HailoCard.jsx';
 import GpsCard from './components/GpsCard.jsx';
 import CameraPanel from './components/CameraPanel.jsx';
 import CollectionPanel from './components/CollectionPanel.jsx';
+import DriveRunPanel from './components/DriveRunPanel.jsx';
 import logoUrl from './assets/logo.png';
 
 function tempAccent(tempC) {
@@ -43,6 +45,32 @@ export default function App() {
   const { data: statusData, lastUpdatedAt } = usePolling('/api/status', 2000);
   const { data: hailo } = usePolling('/api/hailo', 2000);
   const { data: gps } = usePolling('/api/gps', 2000);
+  const [command, setCommand] = useState(null);
+  const [commandError, setCommandError] = useState(null);
+  const [refreshAfter, setRefreshAfter] = useState(0);
+  const drive = usePolling('/api/run/status', 2000, refreshAfter);
+  const driveReady = drive.lastUpdatedAt > refreshAfter &&
+    Date.now() - drive.lastUpdatedAt < 8000 && !drive.error;
+  const runState = drive.data?.unit.active_state;
+  const cameraBlocked = command || !driveReady || drive.data?.camera_blocked !== false;
+
+  async function changeRun(verb) {
+    if (verb === 'stop' && !window.confirm('Stop this drive run?')) return;
+    setCommand(verb);
+    setCommandError(null);
+    try {
+      const response = await fetch(`/api/run/${verb}`, { method: 'POST' });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.detail || `HTTP ${response.status}`);
+      }
+    } catch (error) {
+      setCommandError(error.message);
+    } finally {
+      setRefreshAfter(Date.now());
+      setCommand(null);
+    }
+  }
 
   const isStale = !lastUpdatedAt || Date.now() - lastUpdatedAt > 10000;
   const secondsSinceUpdate = lastUpdatedAt ? Math.round((Date.now() - lastUpdatedAt) / 1000) : null;
@@ -55,7 +83,7 @@ export default function App() {
     statusData?.throttled?.under_voltage || statusData?.throttled?.throttled;
 
   return (
-    <div className="flex w-full flex-col gap-3 p-4 lg:h-dvh lg:overflow-hidden lg:p-5">
+    <div className="flex min-h-dvh w-full flex-col gap-3 p-4 lg:p-5">
       <header className="flex flex-none flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <img
@@ -78,6 +106,15 @@ export default function App() {
           {secondsSinceUpdate === null ? 'connecting…' : `updated ${secondsSinceUpdate}s ago`}
         </div>
       </header>
+
+      <DriveRunPanel
+        status={drive.data}
+        statusError={drive.error}
+        ready={driveReady}
+        command={command}
+        commandError={commandError}
+        onChangeRun={changeRun}
+      />
 
       {throttleWarning && (
         <div className="flex-none rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-[0.75rem] font-semibold text-red-700">
@@ -146,13 +183,19 @@ export default function App() {
         </section>
 
         <section className="min-h-[240px] lg:min-h-0">
-          <CameraPanel />
+          {cameraBlocked ? (
+            <div className="card flex h-full min-h-[240px] items-center justify-center p-4 text-center text-sm" role="status">
+              {command === 'start' || ['active', 'activating', 'deactivating', 'reloading'].includes(runState)
+                ? 'Camera in use by drive run — preview disabled'
+                : 'Waiting for drive service status — preview disabled'}
+            </div>
+          ) : <CameraPanel />}
         </section>
 
         <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-1 lg:overflow-y-auto">
           <HailoCard hailo={hailo} />
           <GpsCard gps={gps} />
-          <CollectionPanel />
+          {!cameraBlocked && <CollectionPanel />}
         </section>
       </div>
     </div>

@@ -21,7 +21,7 @@ id -u "${SERVICE_USER}" >/dev/null 2>&1 || {
 }
 
 apt-get update
-apt-get install -y --no-install-recommends python3 python3-venv python3-pip python3-gps python3-picamera2 nodejs npm git curl
+apt-get install -y --no-install-recommends python3 python3-venv python3-pip python3-gps python3-picamera2 nodejs npm git curl polkitd
 
 # --system-site-packages: /api/gps depends on `import gps` (apt package
 # python3-gps) and /api/collection depends on `import picamera2`/`libcamera`
@@ -44,6 +44,7 @@ chown -R "${SERVICE_USER}:${SERVICE_USER}" "${APP_DIR}"
 chmod +x "${APP_DIR}/scripts/check-update.sh"
 
 install -m 0644 "${APP_DIR}/systemd/cityguard-edge-monitor.service" /etc/systemd/system/cityguard-edge-monitor.service
+install -m 0644 "${APP_DIR}/deploy/50-cityguard-edge-run.rules" /etc/polkit-1/rules.d/50-cityguard-edge-run.rules
 systemctl daemon-reload
 systemctl enable cityguard-edge-monitor.service
 # `enable --now` is a no-op restart-wise if the service is already running,

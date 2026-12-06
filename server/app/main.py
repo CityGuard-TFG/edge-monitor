@@ -1,4 +1,4 @@
-"""CityGuard Edge Monitor -- read-only status dashboard backend.
+"""CityGuard Edge Monitor status dashboard and drive service controls.
 
 Not part of the anonymization/capture/upload pipeline. No auth. LAN-only.
 See ../../README.md for the operational caveats (unauthenticated, raw camera
@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from . import camera, collection, gps_client, hailo, status
+from . import camera, collection, gps_client, hailo, run, status
 
 logger = logging.getLogger("cityguard.edge_monitor")
 
@@ -40,6 +40,7 @@ app.include_router(hailo.router, prefix="/api")
 app.include_router(gps_client.router, prefix="/api")
 app.include_router(camera.router, prefix="/api")
 app.include_router(collection.router, prefix="/api")
+app.include_router(run.router, prefix="/api")
 
 # Serve the built frontend (web/dist), mounted after /api so /api/* keeps
 # priority. server/app/main.py -> ../../web/dist.

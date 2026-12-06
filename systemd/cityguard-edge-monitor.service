@@ -18,7 +18,8 @@ Environment=CITYGUARD_CAMERA_ROTATION=0
 # place before starting. The leading '-' means a failure here never blocks
 # the unit -- the script itself is also written to always exit 0.
 ExecStartPre=-/opt/cityguard-edge-monitor/scripts/check-update.sh
-ExecStart=/opt/cityguard-edge-monitor/venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 80
+# The raw camera interlock is process-local.
+ExecStart=/opt/cityguard-edge-monitor/venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 80 --workers 1
 Restart=always
 RestartSec=5
 

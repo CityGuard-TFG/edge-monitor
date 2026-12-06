@@ -45,6 +45,8 @@ All endpoints are `GET`, unauthenticated, and CORS-open.
 | `/api/collection/start?mode=…` | Starts one explicitly selected, local-only supervised capture session |
 | `/api/collection/stop` | Stops and finalises the current supervised capture session |
 | `/api/collection/status` | Current mode, capture count, storage estimate, camera focus setup, and errors |
+| `/api/run/start`, `/api/run/stop` | Starts or stops `cityguard-edge-run.service` through systemd (polkit rule `deploy/50-cityguard-edge-run.rules`). While the run unit is active, raw camera and collection endpoints return 409 and the snapshot cache is cleared |
+| `/api/run/status` | Unit state merged with `/var/lib/cityguard-edge/run/status.json` and `sync-status.json`, each with a freshness flag |
 
 ### Supervised capture-quality tests
 
@@ -78,9 +80,11 @@ PMIC rail that reports both current and voltage. It covers the Pi 5's own
 internal regulators, not the full board — power drawn by the Hailo HAT+,
 camera, and GPS over the 5V rail isn't separately metered by the PMIC, so
 this number is a lower bound on total system draw, not the whole picture.
-The Hailo-8L itself doesn't expose a "utilization" figure until a real
-inference workload is running on it (Phase 2); until then the dashboard
-shows it as idle, which is accurate rather than a missing feature.
+The Hailo-8L itself doesn't expose a "utilization" figure unless inference
+is running on it, so the dashboard shows it as idle otherwise. That is
+accurate rather than a missing feature. The 2026-09-14 Hailo benchmarks were
+run with `privacy/hailo_personface_benchmark.py` and
+`privacy/hailo_scrfd_benchmark.py`, not through this dashboard.
 
 ## Local development
 
