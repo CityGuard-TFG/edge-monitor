@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Response
 
-from . import collection
+from . import collection, run
 
 router = APIRouter()
 
@@ -98,20 +98,30 @@ def _get_frame():
     return result_bytes, result_error if result_bytes is None else None
 
 
+def clear_cache():
+    with _lock:
+        _state.update(jpeg_bytes=None, captured_at=None, error=None)
+
+
 @router.get("/camera/snapshot.jpg")
 def get_snapshot():
-    jpeg_bytes, _ = _get_frame()
+    with run.camera_access:
+        run.require_raw_camera()
+        jpeg_bytes, _ = _get_frame()
+        # A service started outside the dashboard can change state mid-capture.
+        run.require_raw_camera()
     if jpeg_bytes is None:
         return Response(
             content='{"error": "camera unavailable"}',
             status_code=503,
             media_type="application/json",
         )
-    return Response(content=jpeg_bytes, media_type="image/jpeg")
+    return Response(content=jpeg_bytes, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/camera/status")
 def get_camera_status():
+    run.require_raw_camera()
     with _lock:
         captured_at = _state["captured_at"]
         error = _state["error"]

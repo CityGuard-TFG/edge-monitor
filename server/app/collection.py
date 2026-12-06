@@ -22,7 +22,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Response
 
-from . import gps_client, gpx_recorder
+from . import gps_client, gpx_recorder, run
 
 try:
     from libcamera import Transform, controls
@@ -341,6 +341,12 @@ def _disk_guard_loop(collection_dir: Path, stop_event: threading.Event) -> None:
 
 @router.post("/collection/start", status_code=201)
 def start_collection(mode: CaptureMode = Query(DEFAULT_CAPTURE_MODE)):
+    with run.camera_access:
+        run.require_raw_camera()
+        return _start_collection(mode)
+
+
+def _start_collection(mode: CaptureMode):
     if Picamera2 is None:
         raise HTTPException(status_code=500, detail="picamera2/libcamera not available on this host")
     with _lock:

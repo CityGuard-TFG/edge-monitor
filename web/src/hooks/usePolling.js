@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 /**
  * Polls `url` every `intervalMs`, keeping the last-known good `data` on the
  * screen (grayed out via `lastUpdatedAt` staleness, not hidden) whenever a
  * request fails -- diagnosing a flaky device is the whole point of this tool.
  */
-export function usePolling(url, intervalMs) {
+export function usePolling(url, intervalMs, refreshKey) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [lastUpdatedAt, setLastUpdatedAt] = useState(null);
@@ -45,8 +45,7 @@ export function usePolling(url, intervalMs) {
       controller.abort();
       clearTimeout(timer);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url, intervalMs]);
+  }, [url, intervalMs, refreshKey]);
 
   return { data, error, lastUpdatedAt };
 }

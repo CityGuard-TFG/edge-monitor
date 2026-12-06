@@ -45,6 +45,8 @@ All endpoints are `GET`, unauthenticated, and CORS-open.
 | `/api/collection/start?mode=…` | Starts one explicitly selected, local-only supervised capture session |
 | `/api/collection/stop` | Stops and finalises the current supervised capture session |
 | `/api/collection/status` | Current mode, capture count, storage estimate, camera focus setup, and errors |
+| `/api/run/start`, `/api/run/stop` | Starts or stops `cityguard-edge-run.service` through systemd (polkit rule `deploy/50-cityguard-edge-run.rules`). While the run unit is active, raw camera and collection endpoints return 409 and the snapshot cache is cleared |
+| `/api/run/status` | Unit state merged with `/var/lib/cityguard-edge/run/status.json` and `sync-status.json`, each with a freshness flag |
 
 ### Supervised capture-quality tests
 
