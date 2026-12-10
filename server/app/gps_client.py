@@ -5,6 +5,8 @@ JSON and NMEA enabled, maintaining a thread-safe, non-blocking telemetry snapsho
 of satellite signals, constellation breakdown, precision dilution metrics,
 and positioning fixes.
 """
+from __future__ import annotations
+
 import json
 import logging
 import socket
@@ -34,8 +36,17 @@ _GNSS_PREFIX_MAP = {
     "GN": "GNSS",
 }
 
+_GSA_SYSTEM_ID_MAP = {
+    "1": "GPS",
+    "2": "GLONASS",
+    "3": "Galileo",
+    "4": "BeiDou",
+    "5": "QZSS",
+}
+
 _lock = threading.Lock()
-_sat_cache = {}  # prn -> dict(prn, gnss, elevation, azimuth, snr, used, last_seen)
+_sat_cache = {}  # (gnss, prn) -> dict(prn, gnss, elevation, azimuth, snr, used, last_seen)
+_used_by_gnss = {}  # gnss -> set[int] of PRNs marked active by latest GSA
 
 _state = {
     "fix": "none",
@@ -73,8 +84,10 @@ _state = {
 
 
 def classify_gnss(prn: int, prefix: str = None) -> str:
-    if prefix and prefix in _GNSS_PREFIX_MAP and _GNSS_PREFIX_MAP[prefix] != "GNSS":
-        return _GNSS_PREFIX_MAP[prefix]
+    if prefix:
+        mapped = _GNSS_PREFIX_MAP.get(prefix.upper())
+        if mapped and mapped != "GNSS":
+            return mapped
     if 1 <= prn <= 32:
         return "GPS"
     elif 33 <= prn <= 64:
@@ -90,8 +103,29 @@ def classify_gnss(prn: int, prefix: str = None) -> str:
     return "GNSS"
 
 
+def _resolve_gsa_constellation(parts: list[str]) -> str | None:
+    """Resolve the GNSS constellation for a GSA sentence.
+
+    Uses the NMEA 4.10 trailing system ID when present, falling back to the
+    sentence talker prefix. Returns None for talker GN without a system ID so
+    the caller can classify each PRN by PRN range.
+    """
+    if len(parts) > 18:
+        sys_id = parts[18].strip()
+        if sys_id in _GSA_SYSTEM_ID_MAP:
+            return _GSA_SYSTEM_ID_MAP[sys_id]
+    prefix = parts[0][1:3].upper() if len(parts[0]) >= 3 else "GN"
+    mapped = _GNSS_PREFIX_MAP.get(prefix)
+    if mapped and mapped != "GNSS":
+        return mapped
+    return None
+
+
 def parse_gsv_sentence(line: str, now: float = None):
-    """Parse NMEA GSV (Satellites in View) sentences."""
+    """Parse NMEA GSV (Satellites in View) sentences.
+
+    Caller must hold `_lock`.
+    """
     if now is None:
         now = time.time()
     try:
@@ -100,7 +134,7 @@ def parse_gsv_sentence(line: str, now: float = None):
         if len(parts) < 4:
             return
         prefix = parts[0][1:3].upper() if len(parts[0]) >= 3 else "GN"
-        
+
         idx = 4
         while idx + 3 < len(parts):
             prn_str = parts[idx].strip()
@@ -115,14 +149,21 @@ def parse_gsv_sentence(line: str, now: float = None):
                     az = int(az_str) if az_str else None
                     snr = float(snr_str) if snr_str else None
 
-                    existing = _sat_cache.get(prn, {})
-                    _sat_cache[prn] = {
+                    gnss = classify_gnss(prn, prefix)
+                    key = (gnss, prn)
+                    existing = _sat_cache.get(key, {})
+                    used = (
+                        prn in _used_by_gnss[gnss]
+                        if gnss in _used_by_gnss
+                        else existing.get("used", False)
+                    )
+                    _sat_cache[key] = {
                         "prn": prn,
-                        "gnss": classify_gnss(prn, prefix),
+                        "gnss": gnss,
                         "elevation": el if el is not None else existing.get("elevation"),
                         "azimuth": az if az is not None else existing.get("azimuth"),
                         "snr": snr,
-                        "used": existing.get("used", False),
+                        "used": used,
                         "last_seen": now,
                     }
                 except ValueError:
@@ -133,13 +174,16 @@ def parse_gsv_sentence(line: str, now: float = None):
 
 
 def parse_gsa_sentence(line: str):
-    """Parse NMEA GSA (DOP and active satellites) sentences."""
+    """Parse NMEA GSA (DOP and active satellites) sentences.
+
+    Caller must hold `_lock`.
+    """
     try:
         content = line.split("*")[0]
         parts = content.split(",")
         if len(parts) < 18:
             return
-        
+
         mode_str = parts[2].strip()
         used_prns = set()
         for p_str in parts[3:15]:
@@ -150,43 +194,65 @@ def parse_gsa_sentence(line: str):
                 except ValueError:
                     pass
 
-        with _lock:
-            if mode_str in ("1", "2", "3"):
-                _state["fix"] = _FIX_NAMES.get(int(mode_str), "none")
-            
-            for prn, sat in _sat_cache.items():
-                if prn in used_prns:
-                    sat["used"] = True
+        if mode_str in ("1", "2", "3"):
+            _state["fix"] = _FIX_NAMES.get(int(mode_str), "none")
 
-            try:
-                if parts[15].strip():
-                    _state["pdop"] = float(parts[15].strip())
-                if parts[16].strip():
-                    _state["hdop"] = float(parts[16].strip())
-                if parts[17].strip():
-                    _state["vdop"] = float(parts[17].strip())
-            except (ValueError, IndexError):
-                pass
+        constellation = _resolve_gsa_constellation(parts)
+        if constellation is not None:
+            _used_by_gnss[constellation] = used_prns
+            for (sat_gnss, prn), sat in _sat_cache.items():
+                if sat_gnss == constellation:
+                    sat["used"] = prn in used_prns
+        else:
+            if not used_prns:
+                if mode_str == "1":
+                    _used_by_gnss.clear()
+                    for sat in _sat_cache.values():
+                        sat["used"] = False
+            else:
+                used_by_constellation: dict[str, set[int]] = {}
+                for prn in used_prns:
+                    gnss = classify_gnss(prn)
+                    used_by_constellation.setdefault(gnss, set()).add(prn)
+                for gnss, prns in used_by_constellation.items():
+                    _used_by_gnss[gnss] = prns
+                    for (sat_gnss, prn), sat in _sat_cache.items():
+                        if sat_gnss == gnss:
+                            sat["used"] = prn in prns
+
+        try:
+            if parts[15].strip():
+                _state["pdop"] = float(parts[15].strip())
+            if parts[16].strip():
+                _state["hdop"] = float(parts[16].strip())
+            if parts[17].strip():
+                _state["vdop"] = float(parts[17].strip())
+        except (ValueError, IndexError):
+            pass
     except Exception:
         pass
 
 
 def _compile_satellites_summary(now: float = None):
-    """Prune stale satellites and compute constellation counts and average SNR."""
+    """Prune stale satellites and compute constellation counts and average SNR.
+
+    Caller must hold `_lock`.
+    """
     if now is None:
         now = time.time()
-    
-    stale = [prn for prn, data in _sat_cache.items() if now - data["last_seen"] > _SATELLITE_TIMEOUT_SECONDS]
-    for prn in stale:
-        del _sat_cache[prn]
+
+    stale = [key for key, data in _sat_cache.items() if now - data["last_seen"] > _SATELLITE_TIMEOUT_SECONDS]
+    for key in stale:
+        del _sat_cache[key]
 
     active_sats = list(_sat_cache.values())
-    # Sort: used first, then highest SNR, then PRN
+    # Sort: used first, then highest SNR, then PRN, then constellation
     active_sats.sort(
         key=lambda s: (
             0 if s["used"] else 1,
             -(s["snr"] if s["snr"] is not None else -1),
             s["prn"],
+            s["gnss"],
         )
     )
 
@@ -278,27 +344,11 @@ def _apply_tpv(report: dict):
 def _apply_sky(report: dict):
     with _lock:
         now = time.time()
-        sats_raw = report.get("satellites")
-        if sats_raw:
-            for s in sats_raw:
-                prn = s.get("PRN") or s.get("svid")
-                if prn is None:
-                    continue
-                _sat_cache[prn] = {
-                    "prn": prn,
-                    "gnss": classify_gnss(prn),
-                    "elevation": s.get("el"),
-                    "azimuth": s.get("az"),
-                    "snr": s.get("ss"),
-                    "used": bool(s.get("used", False)),
-                    "last_seen": now,
-                }
-        
         for dop in ("hdop", "vdop", "pdop", "gdop", "tdop"):
             val = report.get(dop)
             if val is not None:
                 _state[dop] = round(val, 2)
-        
+
         _compile_satellites_summary(now)
         _state["last_update"] = datetime.now(timezone.utc).isoformat()
 
@@ -337,13 +387,17 @@ def _run_socket_loop():
                     continue
                 
                 if line.startswith("$"):
-                    if "GSV" in line:
+                    sentence = line.split(",", 1)[0]
+                    if sentence.endswith("GSV"):
                         with _lock:
                             parse_gsv_sentence(line)
                             _compile_satellites_summary()
                             _state["last_update"] = datetime.now(timezone.utc).isoformat()
-                    elif "GSA" in line:
-                        parse_gsa_sentence(line)
+                    elif sentence.endswith("GSA"):
+                        with _lock:
+                            parse_gsa_sentence(line)
+                            _compile_satellites_summary()
+                            _state["last_update"] = datetime.now(timezone.utc).isoformat()
                 elif line.startswith("{"):
                     try:
                         data = json.loads(line)
@@ -361,6 +415,7 @@ def _run_socket_loop():
         finally:
             with _lock:
                 _state["gpsd_connected"] = False
+                _used_by_gnss.clear()
             time.sleep(_RECONNECT_DELAY_SECONDS)
 
 
